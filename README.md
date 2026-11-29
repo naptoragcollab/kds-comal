@@ -1,6 +1,6 @@
 # Comal Core KDS  
 
-Frontend de cocina basado en `draft_report.typst` y en el estilo de
+Frontend de cocina basado en el informe Typst `rep.txt` del proyecto y en el estilo de
 `cllient_server-code-base`. Repositorio Git local independiente, implementado
 con Next.js App Router, React, TypeScript y Tailwind CSS.
 
@@ -162,12 +162,18 @@ npm run lint
 npm run build
 ```
 
-No se incluyen tests automatizados. La adaptación al teléfono y el empaquetado
-requieren una revisión posterior en el OPPO A53 y su WebView real.
+No se incluyen tests automatizados. TypeScript pasó en el KDS y Comal, y la
+compilación de producción de Comal terminó correctamente. El KDS está
+desplegado en https://kds-red.vercel.app; el botón publicado muestra
+Vincular. ESLint mantiene una incidencia previa de `set-state-in-effect`
+en la inicialización de la vista de ejemplo.
 
-La compilación de producción y su comprobación de TypeScript se completaron
-correctamente al crear este frontend. La vista previa del navegador no estuvo
-disponible durante esta implementación; la apariencia e interacción en el
-dispositivo aún no se han validado.
+El operador confirmó órdenes visibles, volumen desde el potenciómetro y LED
+verde en la placa. El teclado respondió en el diagnóstico aislado, pero su
+recorrido conectado hasta la acción confirmada en el KDS sigue pendiente.
+Al reconectar, carga el puente actualizado y presiona 0: debe alternar el
+resumen. El Monitor Serie a 115200 distingue `TECLADO` de `KEY_EVENT`; un
+evento encolado no acredita recepción en el navegador. La adaptación completa
+al OPPO A53 y la ejecución en un APK/WebView requieren verificación posterior.
 
 Consulta [el flujo conectado y el diagnóstico de circuitería](../readme.md#flujo-2-comal--esp32--kds-por-ble).
