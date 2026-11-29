@@ -251,7 +251,7 @@ export default function KdsManager() {
     return () => window.removeEventListener("keydown", handleKey);
   });
 
-  if (!connected && !preview) return <div className="kds-shell"><header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true" />Comal <span className="text-orange-500">Core</span></div></header><main className="connection-screen"><ChefHat size={32} aria-hidden="true" /><h1>Conectar pantalla KDS</h1><p>Selecciona KDS-BLE una vez. Después opera con la botonera del ESP32.</p><button onClick={() => void connect()} disabled={connecting}>{connecting ? "Conectando…" : "Conectar ESP32"}</button><p role="status">{message || "Chrome/Edge con Bluetooth. En el teléfono usa la dirección HTTPS del KDS."}</p></main></div>;
+  if (!connected && !preview) return <div className="kds-shell"><header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true" />Comal <span className="text-orange-500">Core</span></div></header><main className="connection-screen"><button onClick={() => void connect()} disabled={connecting}>{connecting ? "Conectando…" : "Conectar ESP32"}</button></main></div>;
 
   return (
     <div className="kds-shell">

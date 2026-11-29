@@ -40,6 +40,7 @@ es válido. Se necesita Chrome compatible con Web Bluetooth.
 
 La pantalla recibe las órdenes por BLE desde el cliente SERVER de Comal, a
 través del ESP32. El programa de la placa está en ../esp32_code/kds_bridge/.
+La pantalla inicial muestra únicamente el botón Conectar ESP32 bajo la marca.
 La conexión inicial requiere seleccionar KDS-BLE en el navegador; después
 se opera con las teclas físicas. No hay botones de acciones en la pantalla
 operativa. START, ITEM_DONE, RUSH, BUMP y RECALL esperan el ACK de Comal y
