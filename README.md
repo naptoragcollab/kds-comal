@@ -1,4 +1,4 @@
-# Comal Core KDS  
+ # Comal Core KDS  
 
 Frontend de cocina basado en el informe Typst `rep.txt` del proyecto y en el estilo de
 `cllient_server-code-base`. Repositorio Git local independiente, implementado
