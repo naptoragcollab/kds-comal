@@ -40,14 +40,16 @@ es válido. Se necesita Chrome compatible con Web Bluetooth.
 
 La pantalla recibe las órdenes por BLE desde el cliente SERVER de Comal, a
 través del ESP32. El programa de la placa está en ../esp32_code/kds_bridge/.
-La pantalla inicial muestra únicamente el botón Conectar ESP32 bajo la marca.
+La pantalla inicial muestra únicamente el botón Vincular bajo la marca.
 La conexión inicial requiere seleccionar KDS-BLE en el navegador; después
 se opera con las teclas físicas. No hay botones de acciones en la pantalla
 operativa. START, ITEM_DONE, RUSH, BUMP y RECALL esperan el ACK de Comal y
 las órdenes se actualizan con ORDER_UPDATE.
 
-El panel /pos/kds-demo de Comal lee hasta nueve ventas pendientes de una
-jornada abierta. Los estados de preparación viven en esa pestaña durante
+El botón KDS junto al usuario de Comal abre el diálogo Vincular KDS, que lee
+hasta nueve ventas pendientes de una jornada abierta. Pulsa Vincular para
+seleccionar KDS-BLE. La conexión se conserva al cerrar el diálogo y usar el
+POS. Los estados de preparación viven en esa pestaña durante
 la demostración y no modifican los estados financieros de las ventas.
 Recargar la pestaña SERVER reinicia la preparación.
 
@@ -109,13 +111,17 @@ este repositorio contiene directamente el frontend KDS.
 Consulta la [configuración de compilación de Vercel](https://vercel.com/docs/builds/configure-a-build).
 En la URL HTTPS del despliegue, `/?preview=1` muestra órdenes de ejemplo.
 La raíz `/` inicia la conexión BLE real con el ESP32. Comal se ejecuta en
-la computadora local y mantiene abierta su pestaña `/pos/kds-demo`.
+la computadora local y mantiene abierta su pestaña después de vincular
+desde el botón KDS junto al usuario.
 
 ## Atajos de teclado
 
 Son atajos locales para revisar la interfaz sin ratón ni pantalla táctil.
 La botonera física llega mediante KEY_EVENT por BLE. No hay encoder en el
 montaje actualizado. El cliente usa los UUID y fragmentos del informe.
+Las teclas muestran avisos cuando no hay una orden en la posición elegida
+o cuando su estado no permite ejecutar la acción. A inicia la preparación
+antes de completar productos con B o completar la orden con D.
 
 | Tecla | Acción |
 | --- | --- |

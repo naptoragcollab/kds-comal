@@ -196,28 +196,30 @@ export default function KdsManager() {
   }
 
   function startOrder() {
-    if (view !== "orders" || selected?.status !== "pending") return;
+    if (view !== "orders" || selected?.status !== "pending") { setMessage("Selecciona una orden pendiente para iniciar."); return; }
     void updateSelected("START", "en preparación");
   }
 
   function completeItem() {
-    if (view !== "orders" || selected?.status !== "preparing" || !selectedItem || selectedItem.done) return;
+    if (view !== "orders" || selected?.status !== "preparing") { setMessage("Inicia la preparación antes de completar productos."); return; }
+    if (!selectedItem || selectedItem.done) { setMessage("No hay un producto pendiente seleccionado."); return; }
     void updateSelected("ITEM_DONE", selectedItem.name + " completado");
   }
 
   function prioritizeOrder() {
-    if (view !== "orders" || !selected || selected.priority) return;
+    if (view !== "orders" || !selected) { setMessage("Selecciona una orden activa para priorizar."); return; }
+    if (selected.priority) { setMessage("La orden ya tiene prioridad."); return; }
     void updateSelected("RUSH", "prioridad asignada");
   }
 
   function completeOrder() {
-    if (view !== "orders" || selected?.status !== "preparing") return;
+    if (view !== "orders" || selected?.status !== "preparing") { setMessage("Inicia la preparación antes de completar la orden."); return; }
     void updateSelected("BUMP", "lista para entregar");
     setNavigationMode("orders");
   }
 
   function recallOrder() {
-    if (view !== "ready" || !selected) return;
+    if (view !== "ready" || !selected) { setMessage("No hay una orden lista para recuperar."); return; }
     void updateSelected("RECALL", "recuperada en preparación");
     setNavigationMode("orders");
   }
@@ -238,21 +240,23 @@ export default function KdsManager() {
   // Hardware events and optional desktop keyboard shortcuts share the same selection.
   useEffect(() => {
     function handleInput(key: string) {
-      if (!preview && (!connected || !synchronizedRef.current)) return;
+      if (key === "#") { setMuted(true); setMessage("Alerta sonora silenciada"); return; }
+      if (!preview && (!connected || !synchronizedRef.current)) { setMessage("Esperando sincronización con Comal."); return; }
       if (key === "arrowright" || key === "arrowdown") navigate(1);
       else if (key === "arrowleft" || key === "arrowup") navigate(-1);
       else if (key === "enter" && view !== "summary") setNavigationMode((current) => current === "orders" ? "items" : "orders");
       else if (key === "escape") changeView("orders");
-      else if (/^[1-9]$/.test(key) && view !== "summary") {
+      else if (/^[1-9]$/.test(key)) {
+        if (view === "summary") { setMessage("Vuelve a las órdenes con 0 para seleccionar una."); return; }
         const order = visibleOrders[Number(key) - 1];
-        if (order) selectOrder(order);
+        if (order) { selectOrder(order); setMessage("Orden #" + order.id + " seleccionada."); }
+        else setMessage("No hay una orden en la posición " + key + ".");
       } else if (key === "a") startOrder();
       else if (key === "b") completeItem();
       else if (key === "c") prioritizeOrder();
       else if (key === "d") completeOrder();
-      else if (key === "0") changeView(view === "summary" ? "orders" : "summary");
-      else if (key === "*") { if (view === "ready") recallOrder(); else changeView("ready"); }
-      else if (key === "#") { setMuted(true); setMessage("Alerta sonora silenciada"); }
+      else if (key === "0") { changeView(view === "summary" ? "orders" : "summary"); setMessage(view === "summary" ? "Órdenes activas" : "Resumen de productos"); }
+      else if (key === "*") { if (view === "ready") recallOrder(); else { changeView("ready"); setMessage(readyOrders.length ? "Selecciona una orden y pulsa * para recuperarla." : "No hay órdenes listas para recuperar."); } }
     }
     physicalKey.current = handleInput;
     function handleKey(event: KeyboardEvent) {
@@ -266,7 +270,7 @@ export default function KdsManager() {
     return () => window.removeEventListener("keydown", handleKey);
   });
 
-  if (!connected && !preview) return <div className="kds-shell"><header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true" />Comal <span className="text-orange-500">Core</span></div></header><main className="connection-screen"><button onClick={() => void connect()} disabled={connecting}>{connecting ? "Conectando…" : "Conectar ESP32"}</button></main></div>;
+  if (!connected && !preview) return <div className="kds-shell"><header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true" />Comal <span className="text-orange-500">Core</span></div></header><main className="connection-screen"><button onClick={() => void connect()} disabled={connecting}>{connecting ? "Vinculando…" : "Vincular"}</button></main></div>;
 
   return (
     <div className="kds-shell">
