@@ -1,0 +1,156 @@
+# Comal Core KDS
+
+Frontend de cocina basado en `draft_report.typst` y en el estilo de
+`cllient_server-code-base`. Repositorio Git local independiente, implementado
+con Next.js App Router, React, TypeScript y Tailwind CSS.
+
+## Ejecutar
+
+Requiere Node.js 22.12 o superior y npm.
+
+```powershell
+cd kds
+npm ci
+npm run dev
+```
+
+Abre http://localhost:3000. Para revisar solo la interfaz con órdenes de
+ejemplo, sin Comal ni ESP32, abre http://localhost:3000/?preview=1.
+La vista previa permite navegar con las flechas, Enter, 0 y *; las acciones
+que cambian órdenes requieren la conexión real. No inicia Bluetooth.
+
+Para verlo desde el teléfono en la misma red:
+
+```powershell
+npm run dev -- --hostname 0.0.0.0
+```
+
+La vista visual puede abrirse por IP, pero Web Bluetooth exige un contexto
+seguro: para la demostración conectada en el teléfono usa la dirección HTTPS
+del KDS (por ejemplo, el despliegue en Vercel). En la computadora, localhost
+es válido. Se necesita Chrome compatible con Web Bluetooth.
+
+## Alcance
+
+- Órdenes activas con productos, cantidades, notas, tiempo transcurrido y selección.
+- Inicio de preparación, producto completado, prioridad y orden lista.
+- Órdenes listas con recuperación a preparación.
+- Resumen de cantidades pendientes, excluyendo productos completados.
+- Control visual de silencio y navegación por selección, sin controles táctiles.
+
+La pantalla recibe las órdenes por BLE desde el cliente SERVER de Comal, a
+través del ESP32. El programa de la placa está en ../esp32_code/kds_bridge/.
+La conexión inicial requiere seleccionar KDS-BLE en el navegador; después
+se opera con las teclas físicas. No hay botones de acciones en la pantalla
+operativa. START, ITEM_DONE, RUSH, BUMP y RECALL esperan el ACK de Comal y
+las órdenes se actualizan con ORDER_UPDATE.
+
+El panel /pos/kds-demo de Comal lee hasta nueve ventas pendientes de una
+jornada abierta. Los estados de preparación viven en esa pestaña durante
+la demostración y no modifican los estados financieros de las ventas.
+Recargar la pestaña SERVER reinicia la preparación.
+
+El KDS no contiene backend ni base de datos. Los LED, el PWM y el
+potenciómetro pertenecen al ESP32. No se inventan umbrales de retraso.
+
+## Pantalla y APK
+
+Referencia: [OPPO A53 (CPH2127), pantalla de 6.5 pulgadas, 720 × 1600 píxeles](https://www.oppo.com/es/smartphones/series-a/a53/specs/).
+La resolución física no equivale al viewport CSS: depende de la densidad y
+configuración de Android. El KDS está diseñado para uso horizontal, sin pantalla táctil. El encabezado,
+las tarjetas y la franja de estado ocupan el área disponible sin desplazamiento
+manual. La cantidad de órdenes por página y los renglones de detalle se calculan
+según el ancho y alto del viewport, considerando las áreas seguras.
+
+El nuevo documento elimina el encoder. Las flechas/Enter se conservan solo
+para navegación desde un teclado de computadora durante el desarrollo. Las
+teclas 1–9 seleccionan órdenes visibles; B avanza al siguiente producto al
+recibir la confirmación del anterior. La navegación física adicional entre
+páginas sigue pendiente de asignación; el seed pequeño muestra tres órdenes. Los indicadores de página y selección
+son informativos. No hay botones de acciones ni navegación táctil en pantalla.
+
+Se conserva la configuración normal de Next.js para desplegar en Vercel,
+sin exportación estática. Para compilar y ejecutar en producción local:
+
+```powershell
+npm run build
+npm start
+```
+
+La compilación genera `.next/`. El destino de despliegue previsto es Vercel;
+no se necesita generar ni publicar una carpeta `out/`.
+Este repositorio no genera un APK ni incluye un proyecto Android. El
+empaquetado para Android queda pendiente.
+
+## Desplegar este repositorio en Vercel
+
+Importa `naptoragcollab/kds-comal` y conserva la raíz del repositorio (`./`):
+este repositorio contiene directamente el frontend KDS.
+
+| Ajuste | Valor |
+| --- | --- |
+| Framework Preset | Next.js |
+| Root Directory | `./` |
+| Build Command | `npm run build` |
+| Output Directory | Automático de Next.js |
+| Variables de entorno | No requiere |
+
+Consulta la [configuración de compilación de Vercel](https://vercel.com/docs/builds/configure-a-build).
+En la URL HTTPS del despliegue, `/?preview=1` muestra órdenes de ejemplo.
+La raíz `/` inicia la conexión BLE real con el ESP32. Comal se ejecuta en
+la computadora local y mantiene abierta su pestaña `/pos/kds-demo`.
+
+## Atajos de teclado
+
+Son atajos locales para revisar la interfaz sin ratón ni pantalla táctil.
+La botonera física llega mediante KEY_EVENT por BLE. No hay encoder en el
+montaje actualizado. El cliente usa los UUID y fragmentos del informe.
+
+| Tecla | Acción |
+| --- | --- |
+| Flechas derecha/abajo | Navegación auxiliar de desarrollo: siguiente selección |
+| Flechas izquierda/arriba | Selección anterior desde teclado de desarrollo |
+| Enter | Alternar órdenes/productos desde teclado de desarrollo |
+| Escape | Volver a órdenes activas |
+| 1–9 | Seleccionar orden de la página actual |
+| A | Iniciar la orden pendiente |
+| B | Completar el producto seleccionado durante preparación |
+| C | Asignar prioridad |
+| D | Completar la orden en preparación |
+| * | Abrir órdenes listas; otra pulsación recupera la seleccionada |
+| 0 | Abrir/cerrar resumen de productos |
+| # | Activar el indicador de silencio |
+
+La selección se destaca en naranja. Las flechas recorren órdenes o productos
+y notas según el modo; el cambio de página es automático. En el resumen,
+recorren productos agregados. Las acciones A–D, *, 0 y # también llegan desde
+la botonera real; no tienen botones equivalentes en la pantalla operativa.
+
+## Código reutilizado
+
+Se copiaron `components/ui/button.tsx`, `components/ui/badge.tsx`, `lib/utils.ts`
+y `app/icon.svg` del codebase, además de las configuraciones de TypeScript,
+PostCSS y ESLint. Los tokens neutros, acentos naranja y tarjetas siguen su interfaz móvil.
+Se cargan Geist, Geist Mono y Varela Round mediante `next/font/google`, como en
+el codebase; Next.js obtiene las fuentes durante la compilación y las sirve
+con la aplicación. No había pantallas KDS existentes: las
+pantallas de ventas dependen del servidor y se tomaron como referencia visual.
+Se conserva la licencia Apache 2.0 en `LICENSE`.
+
+## Comprobaciones
+
+```powershell
+npm run typecheck
+npm run lint
+npm run build
+```
+
+No se incluyen tests automatizados. La adaptación al teléfono y el empaquetado
+requieren una revisión posterior en el OPPO A53 y su WebView real.
+
+La compilación de producción y su comprobación de TypeScript se completaron
+correctamente al crear este frontend. La vista previa del navegador no estuvo
+disponible durante esta implementación; la apariencia e interacción en el
+dispositivo aún no se han validado.
+
+Consulta [el flujo conectado y el diagnóstico de circuitería](../readme.md#flujo-2-comal--esp32--kds-por-ble).

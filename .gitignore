@@ -1,0 +1,9 @@
+/node_modules/
+/AGENTS.md
+/.next/
+/out/
+/.npm-cache/
+*.tsbuildinfo
+next-env.d.ts
+.env*
+*.log
