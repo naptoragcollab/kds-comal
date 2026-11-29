@@ -1,3 +1,3 @@
 # Pendientes
 
-- [x] Hacer el codebase Comal autoempaquetado para Windows x64, con Node.js y PostgreSQL locales incluidos.
+- [x] Arrancar Comal desde su estructura original con SQLite, seed pequeño, Node.js local y script en la raíz.

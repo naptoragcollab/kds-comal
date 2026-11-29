@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BellOff, Check, CheckCheck, ChefHat, Clock3, Flame, LayoutList } from "lucide-react";
+import { BellOff, Check, CheckCheck, ChefHat, Clock3, Flame, LayoutList, Volume2, VolumeX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { demoOrders, type DisplayOrder } from "@/lib/demo-orders";
@@ -32,6 +32,7 @@ export default function KdsManager() {
   const [selectedId, setSelectedId] = useState("024");
   const [selectedItemId, setSelectedItemId] = useState("24-1");
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [navigationMode, setNavigationMode] = useState<"orders" | "items">("orders");
   const [summaryIndex, setSummaryIndex] = useState(0);
@@ -63,7 +64,7 @@ export default function KdsManager() {
     }
     const connection = new KdsBleClient("KDS", (packet) => incoming.current(packet), (ready, info) => {
       setConnected(ready); setMessage(info);
-      if (!ready) { synchronizedRef.current = false; setSynchronized(false); }
+      if (!ready) { synchronizedRef.current = false; setSynchronized(false); setVolume(null); }
     });
     client.current = connection;
     return () => { connection.disconnect(); client.current = null; };
@@ -81,6 +82,14 @@ export default function KdsManager() {
 
   useEffect(() => {
     incoming.current = (packet) => {
+      if (packet.type === "VOLUME_EVENT" && packet.src === "BRIDGE" && packet.dst === "KDS") {
+        const level = packet.data.level;
+        if (typeof level === "number" && Number.isInteger(level) && level >= 0 && level <= 100 && typeof packet.data.muted === "boolean") {
+          setVolume(level);
+          setMuted(packet.data.muted);
+        }
+        return;
+      }
       if (packet.type === "KEY_EVENT" && packet.src === "BRIDGE" && packet.data.event === "PRESS" && typeof packet.data.key === "string") { physicalKey.current(packet.data.key.toLowerCase()); return; }
       if (packet.type === "ERROR") { setMessage("BLE: " + String(packet.data.code)); return; }
       if (packet.src !== "SERVER") return;
@@ -156,6 +165,12 @@ export default function KdsManager() {
     setSelectedId(order.id);
     setSelectedItemId(order.items.find((item) => !item.done)?.id ?? orderEntries(order)[0] ?? "");
   }
+
+  useEffect(() => {
+    if (volume === null) return;
+    const timer = window.setTimeout(() => setVolume(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [volume]);
 
   function changeView(next: View) {
     setView(next);
@@ -255,6 +270,14 @@ export default function KdsManager() {
 
   return (
     <div className="kds-shell">
+      {volume !== null && <aside className="volume-dialog" role="status" aria-live="polite" aria-atomic="true">
+        <span>Volumen</span>
+        <div className="volume-track" role="meter" aria-label="Volumen del buzzer" aria-valuemin={0} aria-valuemax={100} aria-valuenow={volume}>
+          <div style={{ height: volume + "%" }} />
+        </div>
+        {muted || volume === 0 ? <VolumeX size={20} aria-hidden="true" /> : <Volume2 size={20} aria-hidden="true" />}
+        <strong>{volume}%</strong>
+      </aside>}
       <header className="topbar">
         <div className="brand"><span className="brand-mark" aria-hidden="true" /><span>Comal <span className="text-orange-500">Core</span></span><span className="kitchen-label"><ChefHat size={16} aria-hidden="true" />Cocina</span></div>
         <div className="metrics" aria-label="Resumen de órdenes"><span>Pendientes <strong>{activeOrders.length - preparingCount}</strong></span><span>Preparando <strong>{preparingCount}</strong></span><span>Listas <strong>{readyOrders.length}</strong></span></div>

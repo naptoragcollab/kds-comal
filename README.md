@@ -54,6 +54,16 @@ Recargar la pestaña SERVER reinicia la preparación.
 El KDS no contiene backend ni base de datos. Los LED, el PWM y el
 potenciómetro pertenecen al ESP32. No se inventan umbrales de retraso.
 
+Al girar el potenciómetro aparece un indicador de volumen estilo celular en
+el lateral derecho, con barra vertical, porcentaje e icono de altavoz. Se
+oculta dos segundos después del último cambio y permite seguir usando la
+botonera. El porcentaje corresponde al ajuste del buzzer de la placa.
+
+El sketch `esp32_code/kds_bridge/kds_bridge.ino` contiene todo el puente en
+un único archivo. Debe volver a cargarse en la placa para enviar
+`VOLUME_EVENT` (`BRIDGE` → `KDS`), con `data.level` entero de 0 a 100 y
+`data.muted` booleano. El KDS valida esos campos antes de mostrarlos.
+
 ## Pantalla y APK
 
 Referencia: [OPPO A53 (CPH2127), pantalla de 6.5 pulgadas, 720 × 1600 píxeles](https://www.oppo.com/es/smartphones/series-a/a53/specs/).
