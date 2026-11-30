@@ -144,7 +144,28 @@ export class KdsBleClient {
     if (frame.next !== frame.count) return;
     this.frame = undefined;
     try {
-      const message = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(frame.bytes))) as BleMessage;
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(frame.bytes));
+      const message = JSON.parse(source) as BleMessage;
+      // JSON.parse conserva la última clave; el puente debe interpretar el mismo objeto.
+      const objects: (Set<string> | null)[] = [];
+      for (let index = 0; index < source.length; index++) {
+        const character = source[index];
+        if (character === "{") objects.push(new Set());
+        else if (character === "[") objects.push(null);
+        else if (character === "}" || character === "]") objects.pop();
+        else if (character === '"') {
+          const start = index;
+          for (index++; index < source.length && source[index] !== '"'; index++) if (source[index] === "\\") index++;
+          let next = index + 1;
+          while (/\s/.test(source[next] ?? "") && next < source.length) next++;
+          if (source[next] === ":") {
+            const keys = objects.at(-1);
+            const key = JSON.parse(source.slice(start, index + 1)) as string;
+            if (keys?.has(key)) return;
+            keys?.add(key);
+          }
+        }
+      }
       if (!message || typeof message !== "object" || Array.isArray(message) || message.v !== 1 || typeof message.id !== "string" || !message.id || message.id.length > 64 || typeof message.type !== "string" || !message.type || !message.data || typeof message.data !== "object" || Array.isArray(message.data) || message.dst !== this.role || !["BRIDGE", "SERVER", "KDS"].includes(message.src)) return;
       if (message.type === "PING") { void this.send("PONG", message.src, { ref: message.id }).catch(() => {}); return; }
       if (message.type === "ACK" || message.type === "ERROR") {

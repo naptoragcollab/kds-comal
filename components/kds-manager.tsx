@@ -110,14 +110,16 @@ export default function KdsManager() {
       const valid = (value: unknown): value is DisplayOrder => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return false;
         const row = value as DisplayOrder;
-        return typeof row.id === "string" && row.id.length > 0 && typeof row.source === "string" && ["pending", "preparing", "ready"].includes(row.status) && typeof row.priority === "boolean" && Number.isFinite(row.elapsedSeconds) && row.elapsedSeconds >= 0 && (row.note === undefined || typeof row.note === "string") && Array.isArray(row.items) && row.items.every((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.length > 0 && typeof item.name === "string" && Number.isInteger(item.quantity) && item.quantity > 0 && typeof item.done === "boolean" && (item.note === undefined || typeof item.note === "string"));
+        return typeof row.id === "string" && row.id.length > 0 && typeof row.source === "string" && ["pending", "preparing", "ready"].includes(row.status) && typeof row.priority === "boolean" && Number.isFinite(row.elapsedSeconds) && row.elapsedSeconds >= 0 && (row.note === undefined || typeof row.note === "string") && Array.isArray(row.items) && row.items.every((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.length > 0 && typeof item.name === "string" && Number.isInteger(item.quantity) && item.quantity > 0 && typeof item.done === "boolean" && (item.note === undefined || typeof item.note === "string")) && new Set(row.items.map((item) => item.id)).size === row.items.length;
       };
       if (packet.type === "SYNC_RESPONSE") {
         const acknowledge = (code?: string) => void client.current?.send(code ? "ERROR" : "ACK", "SERVER", { ref: packet.id, ...(code ? { code } : { status: "OK" }) }).catch((error: Error) => setMessage(error.message));
         const commit = (rows: DisplayOrder[]) => {
           setOrders((current) => rows.map((row) => ({ ...row, elapsedSeconds: Math.max(row.elapsedSeconds, current.find((existing) => existing.id === row.id)?.elapsedSeconds ?? 0) })));
-          const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+          const visible = rows.filter((row) => view === "ready" ? row.status === "ready" : row.status !== "ready");
+          const selected = visible.find((row) => row.id === selectedId) ?? visible[0];
           if (selected) selectOrder(selected);
+          else { setSelectedId(""); setSelectedItemId(""); }
           snapshot.current = null;
           for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
           awaitingUpdate.current.clear();

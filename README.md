@@ -60,6 +60,12 @@ partes. Se limita el reensamble a 1 MiB y 4096 partes. Una orden grande puede
 ocupar varias partes sin superar el límite de 1024 bytes por mensaje.
 Las actualizaciones grandes utilizan también esta sincronización completa.
 
+Las órdenes rechazan IDs de producto repetidos. Al aplicar una foto, la
+selección de orden y producto corresponde a la vista activa o de listas;
+completar una orden grande permite continuar con los productos de la siguiente.
+Los mensajes JSON con claves repetidas, incluso escapadas o anidadas, se
+descartan antes de procesar sus acciones.
+
 Si una acción recibe ACK pero no su actualización en dos segundos, el KDS
 solicita el estado de Comal. Los reintentos no publican objetos antiguos de
 la caché y reabrir el diálogo tras perder BLE conserva la preparación de la
@@ -175,9 +181,9 @@ npm run build
 ```
 
 La suite adversarial del espacio de trabajo se ejecuta desde
-`../bluetooth-audit/run.ts`: 86 pruebas pasan, incluyendo las regresiones de
-los 12 problemas corregidos y la integración de ambos transportes con pérdida
-de partes, Unicode y órdenes grandes. TypeScript pasó en KDS y Comal, y la
+`../bluetooth-audit/round3-run.ts`: 94 pruebas pasan, incluyendo las regresiones
+de las auditorías y la integración de ambos transportes con pérdida de partes,
+Unicode y órdenes grandes. TypeScript pasó en KDS y Comal, y la
 compilación de producción de KDS y Comal terminó correctamente. El KDS está
 desplegado en https://kds-red.vercel.app; el botón publicado muestra
 Vincular. ESLint mantiene una incidencia previa de `set-state-in-effect`
