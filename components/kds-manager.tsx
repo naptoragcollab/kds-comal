@@ -167,6 +167,7 @@ export default function KdsManager() {
           if (updated.status === "ready" && view === "orders") {
             const next = orders.find((row) => row.id !== updated.id && row.status !== "ready");
             if (next) selectOrder(next);
+            else { setSelectedId(""); setSelectedItemId(""); }
           } else if (updated.items.find((item) => item.id === selectedItemId)?.done) {
             const next = updated.items.find((item) => !item.done);
             if (next) setSelectedItemId(next.id);
@@ -311,7 +312,7 @@ export default function KdsManager() {
       else if (key === "escape") changeView("orders");
       else if (/^[1-9]$/.test(key)) {
         if (view === "summary") { setMessage("Vuelve a las órdenes con 0 para seleccionar una."); return; }
-        const order = visibleOrders[Number(key) - 1];
+        const order = availableOrders[Number(key) - 1];
         if (order) { selectOrder(order); setMessage("Orden #" + order.id + " seleccionada."); }
         else setMessage("No hay una orden en la posición " + key + ".");
       } else if (key === "a") startOrder();
@@ -363,7 +364,7 @@ export default function KdsManager() {
             const itemPage = Math.floor(itemIndex / capacity.rows);
             const finished = order.items.filter((item) => item.done).length;
             return <article key={order.id} className={cn("order-card", isSelected && "selected")} aria-label={"Orden " + order.id + (isSelected ? ", seleccionada" : "")}>
-              <div className="order-header"><div className="order-identity"><span className={cn("order-number", isSelected && "active")}>{index + 1}</span><div><strong>#{order.id}</strong><span className="order-source">{order.source}</span></div></div><span className="elapsed"><Clock3 size={13} aria-hidden="true" />{formatTime(order.elapsedSeconds)}</span></div>
+              <div className="order-header"><div className="order-identity"><span className={cn("order-number", isSelected && "active")}>{page * capacity.columns + index + 1}</span><div><strong>#{order.id}</strong><span className="order-source">{order.source}</span></div></div><span className="elapsed"><Clock3 size={13} aria-hidden="true" />{formatTime(order.elapsedSeconds)}</span></div>
               <div className="order-status"><Badge variant="secondary" className={cn(order.status === "preparing" ? "bg-orange-50 text-orange-800" : order.status === "ready" ? "bg-green-50 text-green-800" : "bg-slate-100 text-slate-600")}>
                 {order.status === "preparing" ? <Flame aria-hidden="true" /> : order.status === "ready" ? <CheckCheck aria-hidden="true" /> : <Clock3 aria-hidden="true" />}{order.status === "preparing" ? "En preparación" : order.status === "ready" ? "Lista" : "Pendiente"}
               </Badge>{order.priority && <Badge variant="outline" className="border-purple-200 bg-purple-50 text-purple-800">Prioritaria</Badge>}</div>

@@ -6,5 +6,6 @@
 - [x] Mostrar el volumen recibido del potenciómetro mediante VOLUME_EVENT.
 - [ ] Verificar la recepción integral de las teclas físicas con las trazas TECLADO y KEY_EVENT.
 - [ ] Completar mediciones de latencia, pérdidas, estabilidad, alcance y consumo.
-- [ ] Definir la navegación física adicional entre páginas.
+- [x] Acceder con 1–9 a las órdenes de cualquier página de la vista actual.
+- [ ] Definir la navegación física adicional por páginas del resumen de productos.
 - [ ] Empaquetar como APK y verificar el OPPO A53 horizontal en el WebView elegido.

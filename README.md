@@ -97,10 +97,11 @@ según el ancho y alto del viewport, considerando las áreas seguras.
 
 El nuevo documento elimina el encoder. Las flechas/Enter se conservan solo
 para navegación desde un teclado de computadora durante el desarrollo. Las
-teclas 1–9 seleccionan órdenes visibles; B avanza al siguiente producto al
-recibir la confirmación del anterior. La navegación física adicional entre
-páginas sigue pendiente de asignación; el seed pequeño muestra tres órdenes. Los indicadores de página y selección
-son informativos. No hay botones de acciones ni navegación táctil en pantalla.
+teclas 1–9 seleccionan las posiciones 1–9 de toda la vista de órdenes activas
+o listas y muestran automáticamente la página correspondiente. Los números de
+las tarjetas coinciden con esas teclas aunque solo quepa una tarjeta por página.
+Al completar una orden, las restantes se renumeran. B avanza al siguiente
+producto al recibir la confirmación del anterior. No hay botones de acciones ni navegación táctil en pantalla.
 
 Se conserva la configuración normal de Next.js para desplegar en Vercel,
 sin exportación estática. Para compilar y ejecutar en producción local:
@@ -149,7 +150,7 @@ antes de completar productos con B o completar la orden con D.
 | Flechas izquierda/arriba | Selección anterior desde teclado de desarrollo |
 | Enter | Alternar órdenes/productos desde teclado de desarrollo |
 | Escape | Volver a órdenes activas |
-| 1–9 | Seleccionar orden de la página actual |
+| 1–9 | Seleccionar la posición 1–9 de toda la vista actual y mostrar su página |
 | A | Iniciar la orden pendiente |
 | B | Completar el producto seleccionado durante preparación |
 | C | Asignar prioridad |
@@ -182,14 +183,17 @@ npm run lint
 npm run build
 ```
 
-La suite adversarial del espacio de trabajo se ejecuta desde
-`../bluetooth-audit/round3-run.ts`: 102 pruebas pasan, incluyendo las regresiones
+La última ejecución registrada de la suite adversarial del espacio de trabajo
+(`../bluetooth-audit/round3-run.ts`) aprobó 102 pruebas, incluyendo las regresiones
 de las auditorías y la integración de ambos transportes con pérdida de partes,
 Unicode y órdenes grandes. TypeScript pasó en KDS y Comal, y la
 compilación de producción de KDS y Comal terminó correctamente. El KDS está
 desplegado en https://kds-red.vercel.app; el botón publicado muestra
 Vincular. ESLint mantiene una incidencia previa de `set-state-in-effect`
 en la inicialización de la vista de ejemplo.
+
+La corrección de selección numérica entre páginas se valida mediante la
+compilación y TypeScript; no se ejecutó otra ronda de esa suite para este cambio.
 
 El operador confirmó órdenes visibles, volumen desde el potenciómetro y LED
 verde en la placa. El teclado respondió en el diagnóstico aislado, pero su
