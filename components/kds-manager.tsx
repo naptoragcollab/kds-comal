@@ -28,6 +28,11 @@ export default function KdsManager() {
   const physicalKey = useRef<(key: string) => void>(() => {});
   const synchronizedRef = useRef(false);
   const actionPending = useRef(false);
+  const snapshot = useRef<{ id: string; total: number; chunks: Map<number, string>; bytes: number } | null>(null);
+  const completedSnapshots = useRef(new Set<string>());
+  const sequencedSync = useRef(false);
+  const revisions = useRef(new Map<string, number>());
+  const awaitingUpdate = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [view, setView] = useState<View>("orders");
   const [selectedId, setSelectedId] = useState("024");
   const [selectedItemId, setSelectedItemId] = useState("24-1");
@@ -64,10 +69,19 @@ export default function KdsManager() {
     }
     const connection = new KdsBleClient("KDS", (packet) => incoming.current(packet), (ready, info) => {
       setConnected(ready); setMessage(info);
-      if (!ready) { synchronizedRef.current = false; setSynchronized(false); setVolume(null); }
+      if (!ready) {
+        synchronizedRef.current = false; setSynchronized(false); setVolume(null);
+        snapshot.current = null; completedSnapshots.current.clear(); sequencedSync.current = false;
+        for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
+        awaitingUpdate.current.clear();
+      }
     });
     client.current = connection;
-    return () => { connection.disconnect(); client.current = null; };
+    return () => {
+      for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
+      awaitingUpdate.current.clear();
+      connection.disconnect(); client.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -94,20 +108,58 @@ export default function KdsManager() {
       if (packet.type === "ERROR") { setMessage("BLE: " + String(packet.data.code)); return; }
       if (packet.src !== "SERVER") return;
       const valid = (value: unknown): value is DisplayOrder => {
-        if (!value || typeof value !== "object") return false;
+        if (!value || typeof value !== "object" || Array.isArray(value)) return false;
         const row = value as DisplayOrder;
-        return typeof row.id === "string" && typeof row.source === "string" && ["pending", "preparing", "ready"].includes(row.status) && typeof row.priority === "boolean" && Number.isFinite(row.elapsedSeconds) && Array.isArray(row.items) && row.items.every((item) => typeof item.id === "string" && typeof item.name === "string" && Number.isInteger(item.quantity) && item.quantity > 0 && typeof item.done === "boolean");
+        return typeof row.id === "string" && row.id.length > 0 && typeof row.source === "string" && ["pending", "preparing", "ready"].includes(row.status) && typeof row.priority === "boolean" && Number.isFinite(row.elapsedSeconds) && row.elapsedSeconds >= 0 && (row.note === undefined || typeof row.note === "string") && Array.isArray(row.items) && row.items.every((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.length > 0 && typeof item.name === "string" && Number.isInteger(item.quantity) && item.quantity > 0 && typeof item.done === "boolean" && (item.note === undefined || typeof item.note === "string"));
       };
-      if (packet.type === "SYNC_RESPONSE" && Array.isArray(packet.data.orders) && packet.data.orders.every(valid)) {
-        const rows = packet.data.orders;
-        if (packet.data.reset) {
-          synchronizedRef.current = false; setSynchronized(false);
-          if (rows[0]) selectOrder(rows[0]);
+      if (packet.type === "SYNC_RESPONSE") {
+        const acknowledge = (code?: string) => void client.current?.send(code ? "ERROR" : "ACK", "SERVER", { ref: packet.id, ...(code ? { code } : { status: "OK" }) }).catch((error: Error) => setMessage(error.message));
+        const commit = (rows: DisplayOrder[]) => {
+          setOrders((current) => rows.map((row) => ({ ...row, elapsedSeconds: Math.max(row.elapsedSeconds, current.find((existing) => existing.id === row.id)?.elapsedSeconds ?? 0) })));
+          const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+          if (selected) selectOrder(selected);
+          snapshot.current = null;
+          for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
+          awaitingUpdate.current.clear();
+          synchronizedRef.current = true; setSynchronized(true); setMessage("Órdenes recibidas de Comal por BLE.");
+        };
+        // Compatibilidad con una foto atómica antigua; una serie sin metadatos no acredita integridad.
+        if (packet.data.sync_id === undefined) {
+          if (sequencedSync.current) { acknowledge("INVALID_MSG"); return; }
+          if (packet.data.reset === true && packet.data.done === true && Array.isArray(packet.data.orders) && packet.data.orders.every(valid)) { commit(packet.data.orders); acknowledge(); }
+          else { synchronizedRef.current = false; setSynchronized(false); acknowledge("INVALID_MSG"); }
+          return;
         }
-        setOrders((current) => packet.data.reset ? rows : [...current.filter((row) => !rows.some((next) => next.id === row.id)), ...rows]);
-        if (packet.data.done) { synchronizedRef.current = true; setSynchronized(true); setMessage("Órdenes recibidas de Comal por BLE."); }
+        const { sync_id: id, index, total, chunk } = packet.data;
+        if (typeof id !== "string" || !id || id.length > 64 || !Number.isInteger(index) || !Number.isInteger(total) || (total as number) < 1 || (total as number) > 4096 || (index as number) < 0 || (index as number) >= (total as number) || typeof chunk !== "string" || new TextEncoder().encode(chunk).length > 384) { acknowledge("INVALID_MSG"); return; }
+        if (completedSnapshots.current.has(id)) { acknowledge(); return; }
+        if (snapshot.current?.id !== id) {
+          if (index !== 0) { acknowledge("INVALID_MSG"); return; }
+          snapshot.current = { id, total: total as number, chunks: new Map(), bytes: 0 };
+          sequencedSync.current = true;
+          synchronizedRef.current = false; setSynchronized(false);
+        }
+        const active = snapshot.current;
+        if (active.total !== total || (active.chunks.has(index as number) && active.chunks.get(index as number) !== chunk)) { acknowledge("INVALID_MSG"); return; }
+        if (!active.chunks.has(index as number)) {
+          const bytes = new TextEncoder().encode(chunk).length;
+          if (active.bytes + bytes > 1048576) { snapshot.current = null; acknowledge("INVALID_MSG"); return; }
+          active.chunks.set(index as number, chunk); active.bytes += bytes;
+        }
+        if (active.chunks.size === active.total) {
+          try {
+            const rows: unknown = JSON.parse(Array.from({ length: active.total }, (_, part) => active.chunks.get(part)).join(""));
+            if (!Array.isArray(rows) || !rows.every(valid) || new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("Foto de órdenes inválida.");
+            commit(rows);
+            completedSnapshots.current.add(id);
+            snapshot.current = null;
+          } catch { snapshot.current = null; acknowledge("INVALID_MSG"); return; }
+        }
+        acknowledge();
       } else if (packet.type === "ORDER_UPDATE" && valid(packet.data.order)) {
         const updated = packet.data.order;
+        revisions.current.set(updated.id, (revisions.current.get(updated.id) ?? 0) + 1);
+        clearTimeout(awaitingUpdate.current.get(updated.id)); awaitingUpdate.current.delete(updated.id);
         setOrders((current) => current.some((row) => row.id === updated.id) ? current.map((row) => row.id === updated.id ? { ...updated, elapsedSeconds: Math.max(row.elapsedSeconds, updated.elapsedSeconds) } : row) : [...current, updated]);
         if (updated.id === selectedId) {
           if (updated.status === "ready" && view === "orders") {
@@ -183,9 +235,18 @@ export default function KdsManager() {
   async function updateSelected(action: string, notice: string) {
     if (!selected || !connected || !synchronizedRef.current || actionPending.current || !client.current) return;
     actionPending.current = true;
+    const revision = revisions.current.get(selected.id) ?? 0;
     try {
       await client.current.request("ORDER_ACTION", "SERVER", { order_id: selected.id, action, ...(action === "ITEM_DONE" ? { item_id: selectedItemId } : {}) });
       setMessage("Orden #" + selected.id + ": " + notice);
+      if ((revisions.current.get(selected.id) ?? 0) === revision) {
+        clearTimeout(awaitingUpdate.current.get(selected.id));
+        const timer = setTimeout(() => {
+          awaitingUpdate.current.delete(selected.id); synchronizedRef.current = false; setSynchronized(false);
+          void client.current?.send("SYNC_REQUEST", "SERVER", {}).catch((error: Error) => setMessage(error.message));
+        }, 2000);
+        awaitingUpdate.current.set(selected.id, timer);
+      }
       if (action === "RECALL") setView("orders");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "No se confirmó la acción.");

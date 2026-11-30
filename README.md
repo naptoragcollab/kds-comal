@@ -53,6 +53,18 @@ POS. Los estados de preparación viven en esa pestaña durante
 la demostración y no modifican los estados financieros de las ventas.
 Recargar la pestaña SERVER reinicia la preparación.
 
+La sincronización usa partes `SYNC_RESPONSE` identificadas por `sync_id`,
+`index` y `total`, con `chunk` de hasta 384 bytes UTF-8. Cada parte espera ACK;
+el KDS conserva la lista anterior y aplica la nueva cuando recibe todas las
+partes. Se limita el reensamble a 1 MiB y 4096 partes. Una orden grande puede
+ocupar varias partes sin superar el límite de 1024 bytes por mensaje.
+Las actualizaciones grandes utilizan también esta sincronización completa.
+
+Si una acción recibe ACK pero no su actualización en dos segundos, el KDS
+solicita el estado de Comal. Los reintentos no publican objetos antiguos de
+la caché y reabrir el diálogo tras perder BLE conserva la preparación de la
+misma pestaña. Actualiza y recarga Comal y KDS juntos para usar este formato.
+
 El KDS no contiene backend ni base de datos. Los LED, el PWM y el
 potenciómetro pertenecen al ESP32. No se inventan umbrales de retraso.
 
@@ -162,8 +174,11 @@ npm run lint
 npm run build
 ```
 
-No se incluyen tests automatizados. TypeScript pasó en el KDS y Comal, y la
-compilación de producción de Comal terminó correctamente. El KDS está
+La suite adversarial del espacio de trabajo se ejecuta desde
+`../bluetooth-audit/run.ts`: 86 pruebas pasan, incluyendo las regresiones de
+los 12 problemas corregidos y la integración de ambos transportes con pérdida
+de partes, Unicode y órdenes grandes. TypeScript pasó en KDS y Comal, y la
+compilación de producción de KDS y Comal terminó correctamente. El KDS está
 desplegado en https://kds-red.vercel.app; el botón publicado muestra
 Vincular. ESLint mantiene una incidencia previa de `set-state-in-effect`
 en la inicialización de la vista de ejemplo.

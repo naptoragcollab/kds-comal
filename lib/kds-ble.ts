@@ -31,20 +31,47 @@ export class KdsBleClient {
     this.disconnect();
     const bluetooth = (navigator as Navigator & { bluetooth?: Bluetooth }).bluetooth;
     if (!bluetooth || !window.isSecureContext) throw new Error("Usa Chrome/Edge con Bluetooth en HTTPS o localhost.");
+    const generation = this.generation;
+    let device: Device | undefined, tx: Characteristic | undefined;
+    let connected = false;
+    const checkGeneration = () => {
+      if (generation !== this.generation) throw new Error("La conexión BLE cambió durante la conexión.");
+    };
     try {
       // Must run directly from the operator's initial click/key gesture.
-      this.device = await bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
-      this.device.addEventListener("gattserverdisconnected", this.lost);
-      const server = await this.device.gatt?.connect();
+      device = await bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+      checkGeneration();
+      this.device = device;
+      device.addEventListener("gattserverdisconnected", this.lost);
+      const server = await device.gatt?.connect();
+      connected = !!server;
+      checkGeneration();
       if (!server) throw new Error("No se pudo conectar con el ESP32.");
       const service = await server.getPrimaryService(SERVICE);
-      this.rx = await service.getCharacteristic(RX);
-      this.tx = await service.getCharacteristic(TX);
-      this.tx.addEventListener("characteristicvaluechanged", this.notification);
-      await this.tx.startNotifications();
+      checkGeneration();
+      const rx = await service.getCharacteristic(RX);
+      checkGeneration();
+      this.rx = rx;
+      tx = await service.getCharacteristic(TX);
+      checkGeneration();
+      this.tx = tx;
+      tx.addEventListener("characteristicvaluechanged", this.notification);
+      await tx.startNotifications();
+      checkGeneration();
       await this.request("HELLO", "BRIDGE", {});
+      checkGeneration();
       this.status(true, "ESP32 conectado · " + this.role);
-    } catch (error) { this.disconnect(); throw error; }
+    } catch (error) {
+      if (generation === this.generation) this.disconnect();
+      else {
+        if (tx && tx !== this.tx) tx.removeEventListener("characteristicvaluechanged", this.notification);
+        if (device && device !== this.device) {
+          device.removeEventListener("gattserverdisconnected", this.lost);
+          if (connected) device.gatt?.disconnect();
+        }
+      }
+      throw error;
+    }
   }
 
   disconnect() {
@@ -60,12 +87,17 @@ export class KdsBleClient {
   private lost = () => { this.disconnect(); this.status(false, "Se perdió la conexión con el ESP32."); };
 
   async send(type: string, dst: Role, data: Record<string, unknown>, id = crypto.randomUUID()) {
+    return this.sendWithGuard(type, dst, data, id);
+  }
+
+  private async sendWithGuard(type: string, dst: Role, data: Record<string, unknown>, id: string, active?: () => boolean) {
     const message: BleMessage = { v: 1, id, type, src: this.role, dst, data };
     const bytes = new TextEncoder().encode(JSON.stringify(message));
     if (bytes.length > 1024) throw new Error("El mensaje supera los 1024 bytes del prototipo.");
     const rx = this.rx, generation = this.generation;
     if (!rx) throw new Error("Conecta el ESP32 primero.");
     this.writes = this.writes.catch(() => {}).then(async () => {
+      if (active && !active()) return;
       const transport = ++this.transport & 65535;
       const count = Math.ceil(bytes.length / 16);
       // Web Bluetooth does not expose the negotiated MTU: 20-byte writes also work at MTU 23.
@@ -93,7 +125,7 @@ export class KdsBleClient {
       this.pending.set(id, { source: dst, finish });
       const attempt = () => {
         timer = setTimeout(() => { if (retries++ < 2) attempt(); else finish(undefined, new Error("Sin confirmación después de dos reintentos.")); }, 10000);
-        void this.send(type, dst, data, id).catch((error: Error) => finish(undefined, error));
+        void this.sendWithGuard(type, dst, data, id, () => !finished).catch((error: Error) => finish(undefined, error));
       };
       attempt();
     });
@@ -113,7 +145,7 @@ export class KdsBleClient {
     this.frame = undefined;
     try {
       const message = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(frame.bytes))) as BleMessage;
-      if (message.v !== 1 || !message.id || !message.data || typeof message.data !== "object" || message.dst !== this.role || !["BRIDGE", "SERVER", "KDS"].includes(message.src)) return;
+      if (!message || typeof message !== "object" || Array.isArray(message) || message.v !== 1 || typeof message.id !== "string" || !message.id || message.id.length > 64 || typeof message.type !== "string" || !message.type || !message.data || typeof message.data !== "object" || Array.isArray(message.data) || message.dst !== this.role || !["BRIDGE", "SERVER", "KDS"].includes(message.src)) return;
       if (message.type === "PING") { void this.send("PONG", message.src, { ref: message.id }).catch(() => {}); return; }
       if (message.type === "ACK" || message.type === "ERROR") {
         const pending = this.pending.get(String(message.data.ref));
