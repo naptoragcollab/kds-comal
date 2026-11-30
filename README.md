@@ -71,6 +71,8 @@ solicita el estado de Comal. Los reintentos no publican objetos antiguos de
 la caché y reabrir el diálogo tras perder BLE conserva la preparación de la
 misma pestaña. Actualiza y recarga Comal y KDS juntos para usar este formato.
 
+El reensamble vence tras cinco segundos sin un fragmento válido, permitiendo mensajes lentos con progreso continuo. Cada intento dispone de hasta 30 segundos para cola y escritura; sus diez segundos para recibir ACK empiezan al terminar el envío. Se mantienen dos reintentos con el mismo ID.
+
 El KDS no contiene backend ni base de datos. Los LED, el PWM y el
 potenciómetro pertenecen al ESP32. No se inventan umbrales de retraso.
 
@@ -181,7 +183,7 @@ npm run build
 ```
 
 La suite adversarial del espacio de trabajo se ejecuta desde
-`../bluetooth-audit/round3-run.ts`: 94 pruebas pasan, incluyendo las regresiones
+`../bluetooth-audit/round3-run.ts`: 102 pruebas pasan, incluyendo las regresiones
 de las auditorías y la integración de ambos transportes con pérdida de partes,
 Unicode y órdenes grandes. TypeScript pasó en KDS y Comal, y la
 compilación de producción de KDS y Comal terminó correctamente. El KDS está

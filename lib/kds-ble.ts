@@ -124,8 +124,12 @@ export class KdsBleClient {
       };
       this.pending.set(id, { source: dst, finish });
       const attempt = () => {
-        timer = setTimeout(() => { if (retries++ < 2) attempt(); else finish(undefined, new Error("Sin confirmación después de dos reintentos.")); }, 10000);
-        void this.sendWithGuard(type, dst, data, id, () => !finished).catch((error: Error) => finish(undefined, error));
+        timer = setTimeout(() => finish(undefined, new Error("Tiempo de espera agotado durante el envío BLE.")), 30000);
+        void this.sendWithGuard(type, dst, data, id, () => !finished).then(() => {
+          if (finished) return;
+          clearTimeout(timer);
+          timer = setTimeout(() => { if (retries++ < 2) attempt(); else finish(undefined, new Error("Sin confirmación después de dos reintentos.")); }, 10000);
+        }).catch((error: Error) => finish(undefined, error));
       };
       attempt();
     });
@@ -137,10 +141,10 @@ export class KdsBleClient {
     const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     const id = bytes[0] | bytes[1] << 8, index = bytes[2], count = bytes[3];
     if (!count || index >= count) { this.frame = undefined; return; }
-    if (index === 0) this.frame = { id, count, next: 0, bytes: [], started: Date.now() };
+    if (index === 0) this.frame = { id, count, next: 0, bytes: [], started: 0 };
     const frame = this.frame;
-    if (!frame || frame.id !== id || frame.count !== count || frame.next !== index || Date.now() - frame.started > 5000 || frame.bytes.length + bytes.length - 4 > 1024) { this.frame = undefined; return; }
-    frame.bytes.push(...bytes.subarray(4)); frame.next++;
+    if (!frame || frame.id !== id || frame.count !== count || frame.next !== index || (index !== 0 && Date.now() - frame.started > 5000) || frame.bytes.length + bytes.length - 4 > 1024) { this.frame = undefined; return; }
+    frame.bytes.push(...bytes.subarray(4)); frame.next++; frame.started = Date.now();
     if (frame.next !== frame.count) return;
     this.frame = undefined;
     try {
