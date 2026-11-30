@@ -7,5 +7,7 @@
 - [ ] Verificar la recepción integral de las teclas físicas con las trazas TECLADO y KEY_EVENT.
 - [ ] Completar mediciones de latencia, pérdidas, estabilidad, alcance y consumo.
 - [x] Acceder con 1–9 a las órdenes de cualquier página de la vista actual.
+- [x] Reflejar inmediatamente las acciones del KDS y enviarlas en cola para su confirmación por Comal.
+- [x] Mostrar solo «Esperando órdenes» en las vistas vacías.
 - [ ] Definir la navegación física adicional por páginas del resumen de productos.
 - [ ] Empaquetar como APK y verificar el OPPO A53 horizontal en el WebView elegido.

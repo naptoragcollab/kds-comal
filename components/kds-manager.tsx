@@ -8,6 +8,24 @@ import { demoOrders, type DisplayOrder } from "@/lib/demo-orders";
 import { KdsBleClient, type BleMessage } from "@/lib/kds-ble";
 
 type View = "orders" | "summary" | "ready";
+type Action = "START" | "ITEM_DONE" | "RUSH" | "BUMP" | "RECALL";
+type PendingAction = { orderId: string; action: Action; itemId?: string; expected: DisplayOrder; ack: boolean; sent: boolean; timer?: ReturnType<typeof setTimeout> };
+
+function applyAction(order: DisplayOrder, action: Action, itemId?: string): DisplayOrder {
+  if (action === "START") return { ...order, status: "preparing" };
+  if (action === "RECALL") return { ...order, status: "preparing", items: order.items.map((item) => ({ ...item, done: false })) };
+  if (action === "BUMP") return { ...order, status: "ready", items: order.items.map((item) => ({ ...item, done: true })) };
+  if (action === "RUSH") return { ...order, priority: true };
+  return { ...order, items: order.items.map((item) => item.id === itemId ? { ...item, done: true } : item) };
+}
+
+function projectOrders(orders: DisplayOrder[], actions: PendingAction[]) {
+  return orders.map((order) => actions.filter((entry) => entry.orderId === order.id).reduce((row, entry) => applyAction(row, entry.action, entry.itemId), order));
+}
+
+function sameKitchenState(a: DisplayOrder, b: DisplayOrder) {
+  return a.id === b.id && a.status === b.status && a.priority === b.priority && a.items.length === b.items.length && a.items.every((item, i) => item.id === b.items[i].id && item.done === b.items[i].done);
+}
 
 function formatTime(seconds: number) {
   return Math.floor(seconds / 60).toString().padStart(2, "0") + ":" + (seconds % 60).toString().padStart(2, "0");
@@ -43,14 +61,28 @@ export default function KdsManager() {
   const [summaryIndex, setSummaryIndex] = useState(0);
   const [capacity, setCapacity] = useState({ columns: 3, rows: 2, summaryRows: 3 });
   const grid = useRef<HTMLDivElement>(null);
-  const activeOrders = orders.filter((order) => order.status !== "ready");
-  const readyOrders = orders.filter((order) => order.status === "ready");
+  const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
+  const pendingCount = pendingActions.length;
+  const pending = useRef<PendingAction[]>([]);
+  const ordersRef = useRef(orders);
+  const projectedRef = useRef(orders);
+  const selectionRef = useRef({ view, selectedId, selectedItemId, navigationMode });
+  const recovery = useRef(false);
+  const generation = useRef(0);
+  const hasSnapshot = useRef(false);
+  const snapshotAckPending = useRef(false);
+  const pump = useRef<() => void>(() => {});
+  const onFailure = useRef<(sync: boolean) => void>(() => {});
+  const project = (base: DisplayOrder[]) => projectOrders(base, pending.current);
+  const publishPending = () => setPendingActions(pending.current.map((entry) => ({ ...entry })));
+  const projectedOrders = projectOrders(orders, pendingActions);
+  const activeOrders = projectedOrders.filter((order) => order.status !== "ready");
+  const readyOrders = projectedOrders.filter((order) => order.status === "ready");
   const availableOrders = view === "ready" ? readyOrders : activeOrders;
   const selected = availableOrders.find((order) => order.id === selectedId) ?? availableOrders[0];
   const selectedIndex = Math.max(0, availableOrders.findIndex((order) => order.id === selected?.id));
   const page = Math.floor(selectedIndex / capacity.columns);
   const visibleOrders = availableOrders.slice(page * capacity.columns, (page + 1) * capacity.columns);
-  const selectedItem = selected?.items.find((item) => item.id === selectedItemId);
   const preparingCount = activeOrders.filter((order) => order.status === "preparing").length;
   const totals = new Map<string, number>();
   activeOrders.forEach((order) => order.items.forEach((item) => {
@@ -61,16 +93,92 @@ export default function KdsManager() {
   const summaryPage = Math.floor(Math.min(summaryIndex, Math.max(0, summaryItems.length - 1)) / summaryCapacity);
   const totalItems = [...totals.values()].reduce((sum, quantity) => sum + quantity, 0);
 
+  function selectOrder(order: DisplayOrder) {
+    selectionRef.current.selectedId = order.id;
+    selectionRef.current.selectedItemId = order.items.find((item) => !item.done)?.id ?? orderEntries(order)[0] ?? "";
+    setSelectedId(order.id);
+    setSelectedItemId(order.items.find((item) => !item.done)?.id ?? orderEntries(order)[0] ?? "");
+  }
+
+
+  function reconcile(observed: DisplayOrder) {
+    const entries = pending.current.filter((entry) => entry.orderId === observed.id);
+    let matched = -1;
+    for (let i = 0; i < entries.length && entries[i].ack; i++) if (sameKitchenState(entries[i].expected, observed)) matched = i;
+    if (matched < 0) return;
+    const confirmed = new Set(entries.slice(0, matched + 1));
+    confirmed.forEach((entry) => clearTimeout(entry.timer));
+    pending.current = pending.current.filter((entry) => !confirmed.has(entry));
+    publishPending();
+  }
+
+  function failActions(sync: boolean) {
+    generation.current++;
+    pending.current.forEach((entry) => clearTimeout(entry.timer));
+    pending.current = [];
+    snapshot.current = null;
+    snapshotAckPending.current = false;
+    projectedRef.current = ordersRef.current;
+    publishPending();
+    actionPending.current = false;
+    recovery.current = true;
+    synchronizedRef.current = false; setSynchronized(false);
+    if (sync && client.current) void client.current.send("SYNC_REQUEST", "SERVER", {}).catch(() => {});
+  }
+
+  function waitForUpdate(entry: PendingAction) {
+    clearTimeout(entry.timer);
+    const epoch = generation.current;
+    entry.timer = setTimeout(() => {
+      if (epoch !== generation.current || !pending.current.includes(entry)) return;
+      if (!synchronizedRef.current || snapshot.current || snapshotAckPending.current) return;
+      synchronizedRef.current = false; setSynchronized(false);
+      void client.current?.send("SYNC_REQUEST", "SERVER", {}).catch((error: Error) => setMessage(error.message));
+    }, 2000);
+  }
+
+  useEffect(() => {
+    onFailure.current = failActions;
+    pump.current = () => {
+      if (actionPending.current || recovery.current || snapshot.current || snapshotAckPending.current || !synchronizedRef.current || !client.current) return;
+      const entry = pending.current.find((row) => !row.sent);
+      if (!entry) return;
+      entry.sent = true; publishPending(); actionPending.current = true;
+      const epoch = generation.current;
+      void client.current.request("ORDER_ACTION", "SERVER", { order_id: entry.orderId, action: entry.action, ...(entry.action === "ITEM_DONE" ? { item_id: entry.itemId } : {}) }).then(() => {
+        if (epoch !== generation.current) return;
+        entry.ack = true; publishPending();
+        const observed = ordersRef.current.find((row) => row.id === entry.orderId);
+        if (observed) reconcile(observed);
+        if (pending.current.includes(entry)) waitForUpdate(entry);
+        projectedRef.current = project(ordersRef.current);
+        publishPending();
+        actionPending.current = false;
+        pump.current();
+      }).catch((error: unknown) => {
+        if (epoch !== generation.current) return;
+        setMessage(error instanceof Error ? error.message : "No se confirmó la acción.");
+        failActions(true);
+      });
+    };
+  });
+
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("preview") === "1") {
       setPreview(true);
-      setOrders(structuredClone(demoOrders));
+      const initial = structuredClone(demoOrders);
+      ordersRef.current = initial; projectedRef.current = project(initial);
+      setOrders(initial);
       return;
     }
+    const updateTimers = awaitingUpdate.current;
+    const cancelActions = () => {
+      generation.current++; pending.current.forEach((entry) => clearTimeout(entry.timer)); pending.current = [];
+    };
     const connection = new KdsBleClient("KDS", (packet) => incoming.current(packet), (ready, info) => {
       setConnected(ready); setMessage(info);
       if (!ready) {
-        synchronizedRef.current = false; setSynchronized(false); setVolume(null);
+        onFailure.current(false); setVolume(null);
         snapshot.current = null; completedSnapshots.current.clear(); sequencedSync.current = false;
         for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
         awaitingUpdate.current.clear();
@@ -78,8 +186,9 @@ export default function KdsManager() {
     });
     client.current = connection;
     return () => {
-      for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
-      awaitingUpdate.current.clear();
+      for (const timer of updateTimers.values()) clearTimeout(timer);
+      updateTimers.clear();
+      cancelActions();
       connection.disconnect(); client.current = null;
     };
   }, []);
@@ -113,13 +222,31 @@ export default function KdsManager() {
         return typeof row.id === "string" && row.id.length > 0 && typeof row.source === "string" && ["pending", "preparing", "ready"].includes(row.status) && typeof row.priority === "boolean" && Number.isFinite(row.elapsedSeconds) && row.elapsedSeconds >= 0 && (row.note === undefined || typeof row.note === "string") && Array.isArray(row.items) && row.items.every((item) => item && typeof item === "object" && typeof item.id === "string" && item.id.length > 0 && typeof item.name === "string" && Number.isInteger(item.quantity) && item.quantity > 0 && typeof item.done === "boolean" && (item.note === undefined || typeof item.note === "string")) && new Set(row.items.map((item) => item.id)).size === row.items.length;
       };
       if (packet.type === "SYNC_RESPONSE") {
-        const acknowledge = (code?: string) => void client.current?.send(code ? "ERROR" : "ACK", "SERVER", { ref: packet.id, ...(code ? { code } : { status: "OK" }) }).catch((error: Error) => setMessage(error.message));
+        const acknowledge = (code?: string) => client.current?.send(code ? "ERROR" : "ACK", "SERVER", { ref: packet.id, ...(code ? { code } : { status: "OK" }) }) ?? Promise.resolve();
+        const acknowledgeComplete = () => {
+          snapshotAckPending.current = true;
+          const epoch = generation.current;
+          void acknowledge().then(() => { if (epoch !== generation.current) return; snapshotAckPending.current = false; pump.current(); }).catch((error: Error) => { if (epoch !== generation.current) return; setMessage(error.message); snapshotAckPending.current = false; failActions(true); });
+        };
+        const acknowledgePart = (code?: string) => { void acknowledge(code).catch((error: Error) => setMessage(error.message)); };
         const commit = (rows: DisplayOrder[]) => {
-          setOrders((current) => rows.map((row) => ({ ...row, elapsedSeconds: Math.max(row.elapsedSeconds, current.find((existing) => existing.id === row.id)?.elapsedSeconds ?? 0) })));
-          const visible = rows.filter((row) => view === "ready" ? row.status === "ready" : row.status !== "ready");
-          const selected = visible.find((row) => row.id === selectedId) ?? visible[0];
-          if (selected) selectOrder(selected);
-          else { setSelectedId(""); setSelectedItemId(""); }
+          const merged = rows.map((row) => ({ ...row, elapsedSeconds: Math.max(row.elapsedSeconds, ordersRef.current.find((existing) => existing.id === row.id)?.elapsedSeconds ?? 0) }));
+          ordersRef.current = merged;
+          rows.forEach(reconcile);
+          pending.current.filter((entry) => entry.ack).forEach(waitForUpdate);
+          publishPending();
+          projectedRef.current = project(merged);
+          const visible = projectedRef.current.filter((row) => selectionRef.current.view === "ready" ? row.status === "ready" : row.status !== "ready");
+          if (!visible.some((row) => row.id === selectionRef.current.selectedId)) {
+            if (visible[0]) selectOrder(visible[0]);
+            else { selectionRef.current.selectedId = ""; selectionRef.current.selectedItemId = ""; setSelectedId(""); setSelectedItemId(""); }
+          } else {
+            const selected = visible.find((row) => row.id === selectionRef.current.selectedId)!;
+            if (!orderEntries(selected).includes(selectionRef.current.selectedItemId) || selected.items.some((item) => item.id === selectionRef.current.selectedItemId && item.done)) selectOrder(selected);
+          }
+          setOrders(merged);
+          recovery.current = false;
+          hasSnapshot.current = true;
           snapshot.current = null;
           for (const timer of awaitingUpdate.current.values()) clearTimeout(timer);
           awaitingUpdate.current.clear();
@@ -127,52 +254,57 @@ export default function KdsManager() {
         };
         // Compatibilidad con una foto atómica antigua; una serie sin metadatos no acredita integridad.
         if (packet.data.sync_id === undefined) {
-          if (sequencedSync.current) { acknowledge("INVALID_MSG"); return; }
-          if (packet.data.reset === true && packet.data.done === true && Array.isArray(packet.data.orders) && packet.data.orders.every(valid)) { commit(packet.data.orders); acknowledge(); }
-          else { synchronizedRef.current = false; setSynchronized(false); acknowledge("INVALID_MSG"); }
+          if (sequencedSync.current) { acknowledgePart("INVALID_MSG"); return; }
+          if (packet.data.reset === true && packet.data.done === true && Array.isArray(packet.data.orders) && packet.data.orders.every(valid)) { snapshotAckPending.current = true; commit(packet.data.orders); acknowledgeComplete(); }
+          else { synchronizedRef.current = false; setSynchronized(false); acknowledgePart("INVALID_MSG"); }
           return;
         }
         const { sync_id: id, index, total, chunk } = packet.data;
-        if (typeof id !== "string" || !id || id.length > 64 || !Number.isInteger(index) || !Number.isInteger(total) || (total as number) < 1 || (total as number) > 4096 || (index as number) < 0 || (index as number) >= (total as number) || typeof chunk !== "string" || new TextEncoder().encode(chunk).length > 384) { acknowledge("INVALID_MSG"); return; }
-        if (completedSnapshots.current.has(id)) { acknowledge(); return; }
+        if (typeof id !== "string" || !id || id.length > 64 || !Number.isInteger(index) || !Number.isInteger(total) || (total as number) < 1 || (total as number) > 4096 || (index as number) < 0 || (index as number) >= (total as number) || typeof chunk !== "string" || new TextEncoder().encode(chunk).length > 384) { acknowledgePart("INVALID_MSG"); return; }
+        if (completedSnapshots.current.has(id)) { acknowledgePart(); return; }
         if (snapshot.current?.id !== id) {
-          if (index !== 0) { acknowledge("INVALID_MSG"); return; }
+          if (index !== 0) { acknowledgePart("INVALID_MSG"); return; }
           snapshot.current = { id, total: total as number, chunks: new Map(), bytes: 0 };
           sequencedSync.current = true;
           synchronizedRef.current = false; setSynchronized(false);
         }
         const active = snapshot.current;
-        if (active.total !== total || (active.chunks.has(index as number) && active.chunks.get(index as number) !== chunk)) { acknowledge("INVALID_MSG"); return; }
+        if (active.total !== total || (active.chunks.has(index as number) && active.chunks.get(index as number) !== chunk)) { acknowledgePart("INVALID_MSG"); return; }
         if (!active.chunks.has(index as number)) {
           const bytes = new TextEncoder().encode(chunk).length;
-          if (active.bytes + bytes > 1048576) { snapshot.current = null; acknowledge("INVALID_MSG"); return; }
+          if (active.bytes + bytes > 1048576) { snapshot.current = null; acknowledgePart("INVALID_MSG"); return; }
           active.chunks.set(index as number, chunk); active.bytes += bytes;
         }
         if (active.chunks.size === active.total) {
           try {
             const rows: unknown = JSON.parse(Array.from({ length: active.total }, (_, part) => active.chunks.get(part)).join(""));
             if (!Array.isArray(rows) || !rows.every(valid) || new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error("Foto de órdenes inválida.");
+            snapshotAckPending.current = true;
             commit(rows);
             completedSnapshots.current.add(id);
             snapshot.current = null;
-          } catch { snapshot.current = null; acknowledge("INVALID_MSG"); return; }
+          } catch { snapshot.current = null; acknowledgePart("INVALID_MSG"); return; }
         }
-        acknowledge();
+        if (snapshotAckPending.current) acknowledgeComplete();
+        else acknowledgePart();
       } else if (packet.type === "ORDER_UPDATE" && valid(packet.data.order)) {
         const updated = packet.data.order;
         revisions.current.set(updated.id, (revisions.current.get(updated.id) ?? 0) + 1);
         clearTimeout(awaitingUpdate.current.get(updated.id)); awaitingUpdate.current.delete(updated.id);
-        setOrders((current) => current.some((row) => row.id === updated.id) ? current.map((row) => row.id === updated.id ? { ...updated, elapsedSeconds: Math.max(row.elapsedSeconds, updated.elapsedSeconds) } : row) : [...current, updated]);
-        if (updated.id === selectedId) {
-          if (updated.status === "ready" && view === "orders") {
-            const next = orders.find((row) => row.id !== updated.id && row.status !== "ready");
-            if (next) selectOrder(next);
-            else { setSelectedId(""); setSelectedItemId(""); }
-          } else if (updated.items.find((item) => item.id === selectedItemId)?.done) {
-            const next = updated.items.find((item) => !item.done);
-            if (next) setSelectedItemId(next.id);
-          }
+        const current = ordersRef.current;
+        const next = current.some((row) => row.id === updated.id) ? current.map((row) => row.id === updated.id ? { ...updated, elapsedSeconds: Math.max(row.elapsedSeconds, updated.elapsedSeconds) } : row) : [...current, updated];
+        ordersRef.current = next;
+        reconcile(updated);
+        projectedRef.current = project(next);
+        const visible = projectedRef.current.filter((row) => selectionRef.current.view === "ready" ? row.status === "ready" : row.status !== "ready");
+        if (!visible.some((row) => row.id === selectionRef.current.selectedId)) {
+          if (visible[0]) selectOrder(visible[0]);
+          else { selectionRef.current.selectedId = ""; selectionRef.current.selectedItemId = ""; setSelectedId(""); setSelectedItemId(""); }
+        } else {
+          const selected = visible.find((row) => row.id === selectionRef.current.selectedId)!;
+          if (!orderEntries(selected).includes(selectionRef.current.selectedItemId) || selected.items.some((item) => item.id === selectionRef.current.selectedItemId && item.done)) selectOrder(selected);
         }
+        setOrders(next);
       }
     };
   });
@@ -205,7 +337,9 @@ export default function KdsManager() {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setOrders((current) => current.map((order) => order.status === "ready" ? order : { ...order, elapsedSeconds: order.elapsedSeconds + 1 }));
+      const next = ordersRef.current.map((order) => order.status === "ready" ? order : { ...order, elapsedSeconds: order.elapsedSeconds + 1 });
+      ordersRef.current = next; projectedRef.current = project(next);
+      setOrders(next);
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -216,10 +350,6 @@ export default function KdsManager() {
     return () => window.clearTimeout(timer);
   }, [message]);
 
-  function selectOrder(order: DisplayOrder) {
-    setSelectedId(order.id);
-    setSelectedItemId(order.items.find((item) => !item.done)?.id ?? orderEntries(order)[0] ?? "");
-  }
 
   useEffect(() => {
     if (volume === null) return;
@@ -228,73 +358,95 @@ export default function KdsManager() {
   }, [volume]);
 
   function changeView(next: View) {
+    selectionRef.current.view = next; selectionRef.current.navigationMode = "orders";
     setView(next);
     setNavigationMode("orders");
     setSummaryIndex(0);
-    const first = (next === "ready" ? readyOrders : activeOrders)[0];
+    const first = projectedRef.current.find((order) => next === "ready" ? order.status === "ready" : order.status !== "ready");
     if (first) selectOrder(first);
+    else { selectionRef.current.selectedId = ""; selectionRef.current.selectedItemId = ""; setSelectedId(""); setSelectedItemId(""); }
   }
 
-  async function updateSelected(action: string, notice: string) {
-    if (!selected || !connected || !synchronizedRef.current || actionPending.current || !client.current) return;
-    actionPending.current = true;
-    const revision = revisions.current.get(selected.id) ?? 0;
-    try {
-      await client.current.request("ORDER_ACTION", "SERVER", { order_id: selected.id, action, ...(action === "ITEM_DONE" ? { item_id: selectedItemId } : {}) });
-      setMessage("Orden #" + selected.id + ": " + notice);
-      if ((revisions.current.get(selected.id) ?? 0) === revision) {
-        clearTimeout(awaitingUpdate.current.get(selected.id));
-        const timer = setTimeout(() => {
-          awaitingUpdate.current.delete(selected.id); synchronizedRef.current = false; setSynchronized(false);
-          void client.current?.send("SYNC_REQUEST", "SERVER", {}).catch((error: Error) => setMessage(error.message));
-        }, 2000);
-        awaitingUpdate.current.set(selected.id, timer);
-      }
-      if (action === "RECALL") setView("orders");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "No se confirmó la acción.");
-      synchronizedRef.current = false; setSynchronized(false);
-      void client.current?.send("SYNC_REQUEST", "SERVER", {}).catch(() => {});
+
+  function updateSelected(action: Action, notice: string) {
+    const current = selectionRef.current;
+    const order = projectedRef.current.find((row) => row.id === current.selectedId);
+    if (!order || !connected || !hasSnapshot.current || recovery.current || !client.current) return;
+    const itemId = action === "ITEM_DONE" ? current.selectedItemId : undefined;
+    const expected = applyAction(order, action, itemId);
+    pending.current.push({ orderId: order.id, action, itemId, expected, ack: false, sent: false });
+    projectedRef.current = project(ordersRef.current);
+    publishPending();
+    setMessage("Orden #" + order.id + ": " + notice);
+    if (action === "ITEM_DONE") {
+      current.selectedItemId = expected.items.find((item) => !item.done)?.id ?? orderEntries(expected)[0] ?? "";
+      setSelectedItemId(current.selectedItemId);
+    } else if (action === "BUMP") {
+      const next = projectedRef.current.find((row) => row.status !== "ready");
+      current.selectedId = next?.id ?? "";
+      current.selectedItemId = next?.items.find((item) => !item.done)?.id ?? (next ? orderEntries(next)[0] : "") ?? "";
+      current.navigationMode = "orders";
+      setSelectedId(current.selectedId); setSelectedItemId(current.selectedItemId); setNavigationMode("orders");
+    } else if (action === "RECALL") {
+      current.view = "orders"; current.navigationMode = "orders";
+      current.selectedItemId = expected.items.find((item) => !item.done)?.id ?? orderEntries(expected)[0] ?? "";
+      setSelectedItemId(current.selectedItemId); setView("orders"); setNavigationMode("orders");
     }
-    finally { actionPending.current = false; }
+    pump.current();
   }
 
   function startOrder() {
+    const { view, selectedId } = selectionRef.current;
+    const selected = projectedRef.current.find((row) => row.id === selectedId);
     if (view !== "orders" || selected?.status !== "pending") { setMessage("Selecciona una orden pendiente para iniciar."); return; }
     void updateSelected("START", "en preparación");
   }
 
   function completeItem() {
+    const { view, selectedId, selectedItemId } = selectionRef.current;
+    const selected = projectedRef.current.find((row) => row.id === selectedId);
+    const selectedItem = selected?.items.find((item) => item.id === selectedItemId);
     if (view !== "orders" || selected?.status !== "preparing") { setMessage("Inicia la preparación antes de completar productos."); return; }
     if (!selectedItem || selectedItem.done) { setMessage("No hay un producto pendiente seleccionado."); return; }
     void updateSelected("ITEM_DONE", selectedItem.name + " completado");
   }
 
   function prioritizeOrder() {
-    if (view !== "orders" || !selected) { setMessage("Selecciona una orden activa para priorizar."); return; }
+    const { view, selectedId } = selectionRef.current;
+    const selected = projectedRef.current.find((row) => row.id === selectedId);
+    if (view !== "orders" || !selected || selected.status === "ready") { setMessage("Selecciona una orden activa para priorizar."); return; }
     if (selected.priority) { setMessage("La orden ya tiene prioridad."); return; }
     void updateSelected("RUSH", "prioridad asignada");
   }
 
   function completeOrder() {
+    const { view, selectedId } = selectionRef.current;
+    const selected = projectedRef.current.find((row) => row.id === selectedId);
     if (view !== "orders" || selected?.status !== "preparing") { setMessage("Inicia la preparación antes de completar la orden."); return; }
     void updateSelected("BUMP", "lista para entregar");
     setNavigationMode("orders");
   }
 
   function recallOrder() {
-    if (view !== "ready" || !selected) { setMessage("No hay una orden lista para recuperar."); return; }
+    const { view, selectedId } = selectionRef.current;
+    const selected = projectedRef.current.find((row) => row.id === selectedId);
+    if (view !== "ready" || selected?.status !== "ready") { setMessage("No hay una orden lista para recuperar."); return; }
     void updateSelected("RECALL", "recuperada en preparación");
     setNavigationMode("orders");
   }
 
   function navigate(direction: number) {
+    const { view, selectedId, selectedItemId, navigationMode } = selectionRef.current;
+    const availableOrders = projectedRef.current.filter((order) => view === "ready" ? order.status === "ready" : order.status !== "ready");
+    const selected = availableOrders.find((order) => order.id === selectedId) ?? availableOrders[0];
+    const selectedIndex = Math.max(0, availableOrders.findIndex((order) => order.id === selected?.id));
     if (view === "summary") {
       setSummaryIndex((current) => Math.max(0, Math.min(summaryItems.length - 1, current + direction)));
     } else if (selected && navigationMode === "items") {
       const entries = orderEntries(selected);
       const index = Math.max(0, entries.indexOf(selectedItemId));
-      setSelectedItemId(entries[Math.max(0, Math.min(entries.length - 1, index + direction))] ?? "");
+      const next = entries[Math.max(0, Math.min(entries.length - 1, index + direction))] ?? "";
+      selectionRef.current.selectedItemId = next; setSelectedItemId(next);
     } else {
       const next = availableOrders[Math.max(0, Math.min(availableOrders.length - 1, selectedIndex + direction))];
       if (next) selectOrder(next);
@@ -305,22 +457,22 @@ export default function KdsManager() {
   useEffect(() => {
     function handleInput(key: string) {
       if (key === "#") { setMuted(true); setMessage("Alerta sonora silenciada"); return; }
-      if (!preview && (!connected || !synchronizedRef.current)) { setMessage("Esperando sincronización con Comal."); return; }
+      if (!preview && (!connected || recovery.current || !hasSnapshot.current) && ["a", "b", "c", "d", "*"].includes(key)) { setMessage("Esperando sincronización con Comal."); return; }
       if (key === "arrowright" || key === "arrowdown") navigate(1);
       else if (key === "arrowleft" || key === "arrowup") navigate(-1);
-      else if (key === "enter" && view !== "summary") setNavigationMode((current) => current === "orders" ? "items" : "orders");
+      else if (key === "enter" && selectionRef.current.view !== "summary") { const next = selectionRef.current.navigationMode === "orders" ? "items" : "orders"; selectionRef.current.navigationMode = next; setNavigationMode(next); }
       else if (key === "escape") changeView("orders");
       else if (/^[1-9]$/.test(key)) {
-        if (view === "summary") { setMessage("Vuelve a las órdenes con 0 para seleccionar una."); return; }
-        const order = availableOrders[Number(key) - 1];
+        if (selectionRef.current.view === "summary") { setMessage("Vuelve a las órdenes con 0 para seleccionar una."); return; }
+        const order = projectedRef.current.filter((row) => selectionRef.current.view === "ready" ? row.status === "ready" : row.status !== "ready")[Number(key) - 1];
         if (order) { selectOrder(order); setMessage("Orden #" + order.id + " seleccionada."); }
         else setMessage("No hay una orden en la posición " + key + ".");
       } else if (key === "a") startOrder();
       else if (key === "b") completeItem();
       else if (key === "c") prioritizeOrder();
       else if (key === "d") completeOrder();
-      else if (key === "0") { changeView(view === "summary" ? "orders" : "summary"); setMessage(view === "summary" ? "Órdenes activas" : "Resumen de productos"); }
-      else if (key === "*") { if (view === "ready") recallOrder(); else { changeView("ready"); setMessage(readyOrders.length ? "Selecciona una orden y pulsa * para recuperarla." : "No hay órdenes listas para recuperar."); } }
+      else if (key === "0") { const summary = selectionRef.current.view === "summary"; changeView(summary ? "orders" : "summary"); setMessage(summary ? "Órdenes activas" : "Resumen de productos"); }
+      else if (key === "*") { if (selectionRef.current.view === "ready") recallOrder(); else { changeView("ready"); setMessage(projectedRef.current.some((row) => row.status === "ready") ? "Selecciona una orden y pulsa * para recuperarla." : "No hay órdenes listas para recuperar."); } }
     }
     physicalKey.current = handleInput;
     function handleKey(event: KeyboardEvent) {
@@ -354,9 +506,9 @@ export default function KdsManager() {
         <div className="section-heading"><h1>{view === "summary" ? "Resumen de productos" : view === "ready" ? "Órdenes listas" : "Órdenes de cocina"}<span>{view === "summary" ? totalItems + " por preparar" : availableOrders.length}</span></h1><span className="demo-label">{preview ? "Vista previa · Datos de ejemplo" : <>BLE conectado · {synchronized ? "Comal sincronizado" : "Esperando Comal"}</>}</span></div>
         <div className={cn("display-grid", view === "summary" && "summary-grid")} ref={grid} style={{ gridTemplateColumns: "repeat(" + capacity.columns + ", minmax(0, 1fr))" }}>
           {view === "summary" ? (
-            summaryItems.length ? summaryItems.slice(summaryPage * summaryCapacity, (summaryPage + 1) * summaryCapacity).map(([name, quantity], index) => <div key={name} className={cn("summary-row", summaryPage * summaryCapacity + index === Math.min(summaryIndex, summaryItems.length - 1) && "item-selected")}><LayoutList size={18} aria-hidden="true" /><span>{name}</span><strong>{quantity}</strong></div>) : <section className="empty-state"><CheckCheck aria-hidden="true" /><h2>Todo preparado</h2><p>No hay productos pendientes.</p></section>
+            summaryItems.length ? summaryItems.slice(summaryPage * summaryCapacity, (summaryPage + 1) * summaryCapacity).map(([name, quantity], index) => <div key={name} className={cn("summary-row", summaryPage * summaryCapacity + index === Math.min(summaryIndex, summaryItems.length - 1) && "item-selected")}><LayoutList size={18} aria-hidden="true" /><span>{name}</span><strong>{quantity}</strong></div>) : <section className="empty-state"><h2>Esperando órdenes</h2></section>
           ) : visibleOrders.length === 0 ? (
-            <section className="empty-state"><CheckCheck aria-hidden="true" /><h2>{!synchronized ? "Esperando órdenes de Comal" : view === "ready" ? "No hay órdenes listas" : "Todo al día"}</h2><p>{!synchronized ? "Mantén abierta la pestaña SERVER de Comal y conecta ambos equipos al ESP32." : view === "ready" ? "Las órdenes completadas aparecerán aquí." : "No hay órdenes pendientes de preparación."}</p></section>
+            <section className="empty-state"><h2>Esperando órdenes</h2></section>
           ) : visibleOrders.map((order, index) => {
             const isSelected = selected?.id === order.id;
             const entries = orderEntries(order);
@@ -382,6 +534,7 @@ export default function KdsManager() {
       </main>
       <footer className="statusbar">
         <span role="status" aria-live="polite" className="status-message">{message || (view === "summary" ? "Cantidades pendientes de todas las órdenes" : selected ? "Orden #" + selected.id + " · Navegación: " + (navigationMode === "orders" ? "órdenes" : "productos y notas") : "Sin orden seleccionada")}</span>
+        {pendingCount > 0 && <span className="shrink-0 whitespace-nowrap">Pendiente de confirmación: {pendingCount}</span>}
         {muted && <BellOff size={14} aria-label="Alerta silenciada" />}
         <span className="page-indicator">Página {view === "summary" ? summaryPage + 1 : page + 1}/{Math.max(1, Math.ceil((view === "summary" ? summaryItems.length : availableOrders.length) / (view === "summary" ? summaryCapacity : capacity.columns)))}</span>
       </footer>

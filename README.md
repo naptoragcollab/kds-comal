@@ -43,8 +43,19 @@ través del ESP32. El programa de la placa está en ../esp32_code/kds_bridge/.
 La pantalla inicial muestra únicamente el botón Vincular bajo la marca.
 La conexión inicial requiere seleccionar KDS-BLE en el navegador; después
 se opera con las teclas físicas. No hay botones de acciones en la pantalla
-operativa. START, ITEM_DONE, RUSH, BUMP y RECALL esperan el ACK de Comal y
-las órdenes se actualizan con ORDER_UPDATE.
+operativa. START, ITEM_DONE, RUSH, BUMP y RECALL se reflejan inmediatamente
+de forma provisional. Las acciones se envían en una cola FIFO, una por vez,
+y se concilian con el ACK y el estado recibido de Comal. La franja inferior
+indica cuántas acciones siguen pendientes de confirmación.
+
+Puedes encadenar A, varias B y D sin esperar entre pulsaciones. B marca todo
+el renglón y selecciona el siguiente pendiente; D mueve la orden a Listas y
+selecciona otra activa. Recall devuelve todos sus productos a pendientes.
+Las actualizaciones intermedias conservan las acciones posteriores en cola.
+Ante un rechazo, espera agotada o desconexión, se descartan las acciones sin
+confirmar y se recupera el estado de Comal antes de permitir nuevos cambios.
+El tono de éxito de la placa sigue esperando el ACK del servidor.
+Sin órdenes, la pantalla muestra únicamente «Esperando órdenes».
 
 El botón KDS junto al usuario de Comal abre el diálogo Vincular KDS, que lee
 hasta nueve ventas pendientes de una jornada abierta. Pulsa Vincular para
@@ -100,8 +111,8 @@ para navegación desde un teclado de computadora durante el desarrollo. Las
 teclas 1–9 seleccionan las posiciones 1–9 de toda la vista de órdenes activas
 o listas y muestran automáticamente la página correspondiente. Los números de
 las tarjetas coinciden con esas teclas aunque solo quepa una tarjeta por página.
-Al completar una orden, las restantes se renumeran. B avanza al siguiente
-producto al recibir la confirmación del anterior. No hay botones de acciones ni navegación táctil en pantalla.
+Al completar una orden, las restantes se renumeran. B avanza inmediatamente
+al siguiente producto pendiente. No hay botones de acciones ni navegación táctil en pantalla.
 
 Se conserva la configuración normal de Next.js para desplegar en Vercel,
 sin exportación estática. Para compilar y ejecutar en producción local:
@@ -192,8 +203,9 @@ desplegado en https://kds-red.vercel.app; el botón publicado muestra
 Vincular. ESLint mantiene una incidencia previa de `set-state-in-effect`
 en la inicialización de la vista de ejemplo.
 
-La corrección de selección numérica entre páginas se valida mediante la
-compilación y TypeScript; no se ejecutó otra ronda de esa suite para este cambio.
+La selección numérica entre páginas y las acciones visuales en cola se revisan
+mediante compilación y TypeScript; no se ejecutó otra ronda de esa suite para
+estos cambios. La respuesta visual inmediata no reduce el tiempo del enlace BLE.
 
 El operador confirmó órdenes visibles, volumen desde el potenciómetro y LED
 verde en la placa. El teclado respondió en el diagnóstico aislado, pero su
